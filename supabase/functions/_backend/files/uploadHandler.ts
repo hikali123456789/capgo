@@ -181,6 +181,19 @@ export class UploadHandler extends DurableObject {
       metadata: uploadMetadata,
     })
 
+    // Whitelist of allowed file extensions for uploads
+    const ALLOWED_EXTENSIONS = new Set([
+      'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg',           // images
+      'mp4', 'webm', 'mov', 'avi',                          // videos
+      'mp3', 'wav', 'ogg', 'flac',                          // audio
+      'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',  // documents
+      'txt', 'csv', 'json', 'xml', 'yaml', 'yml',          // data/text
+      'zip', 'tar', 'gz', 'rar', '7z',                      // archives
+      'apk', 'ipa',                                         // mobile apps
+      'html', 'css', 'js', 'ts',                            // web
+      'md', 'log', 'env.example',                           // misc
+    ])
+
     const r2Key = uploadMetadata.filename ?? ''
     if (r2Key == null) {
       cloudlog({
@@ -193,6 +206,41 @@ export class UploadHandler extends DurableObject {
           error: 'bad_filename_metadata',
           message: 'Filename metadata is missing or invalid',
           moreInfo: { metadata: uploadMetadata, requestId: c.get('requestId') },
+        }),
+      })
+    }
+
+    // Path traversal detection: reject filenames containing '../', '..\\', or starting with '/'
+    if (r2Key.includes('../') || r2Key.includes('..\\') || r2Key.startsWith('/')) {
+      cloudlog({
+        requestId: c.get('requestId'),
+        message: 'TUS initCreate - path traversal attempt detected',
+        r2Key,
+      })
+      throw new HTTPException(400, {
+        res: c.json({
+          error: 'invalid_filename_path_traversal',
+          message: 'Invalid filename',
+          moreInfo: { r2Key, requestId: c.get('requestId') },
+        }),
+      })
+    }
+
+    // File extension whitelist check
+    const r2KeyParts = r2Key.split('.')
+    const r2KeyExtension = r2KeyParts.length > 1 ? r2KeyParts.pop()!.toLowerCase() : ''
+    if (!r2KeyExtension || !ALLOWED_EXTENSIONS.has(r2KeyExtension)) {
+      cloudlog({
+        requestId: c.get('requestId'),
+        message: 'TUS initCreate - file extension not allowed',
+        r2Key,
+        extension: r2KeyExtension,
+      })
+      throw new HTTPException(400, {
+        res: c.json({
+          error: 'invalid_file_extension',
+          message: `Allowed extensions: ${Array.from(ALLOWED_EXTENSIONS).join(', ')}`,
+          moreInfo: { r2Key, extension: r2KeyExtension, requestId: c.get('requestId') },
         }),
       })
     }
